@@ -401,11 +401,12 @@
         if (!next) return;
 
         const wasRunning = running;
+        const wasCompleted = finishedWaiting || (!running && remainingMs <= 0);
         const oldDuration = phaseDurationMs;
         const oldLeft = currentRemaining();
-        const elapsedFraction = oldDuration > 0
+        const elapsedFraction = wasCompleted ? 0 : (oldDuration > 0
           ? clamp((oldDuration - oldLeft) / oldDuration, 0, 1)
-          : 0;
+          : 0);
 
         Object.assign(config, next);
         phaseDurationMs = durationFor(phase);
@@ -615,6 +616,8 @@
       restoreState();
       render();
       setInterval(tick, 100);
+      window.addEventListener('beforeunload', persistState);
+      window.addEventListener('pagehide', persistState);
 
       document.addEventListener('visibilitychange', () => {
         if (running) {
