@@ -283,6 +283,7 @@
 
   <script>
     (() => {
+      'use strict';
       const $ = id => document.getElementById(id);
       const ui = {
         card: $('timer-card'), phaseName: $('phase-name'), session: $('session-count'),
@@ -293,19 +294,27 @@
         skip: $('skip-button'), dockStatus: $('dock-status')
       };
 
+      const STORAGE_KEY = 'study-timelapse-pomodoro-v2';
       const config = { focus: 25, short: 5, long: 15, every: 4 };
+      const limits = { focus: [1, 180], short: [1, 60], long: [1, 90], every: [2, 8] };
       let phase = 'focus';
       let completedFocus = 0;
-      let phaseDurationMs = config.focus * 60_000;
+      let phaseDurationMs = config.focus * 60000;
       let remainingMs = phaseDurationMs;
-      let deadline = 0;
+      let deadlineMs = 0;
       let running = false;
       let finishedWaiting = false;
       let lastRender = 0;
+      let lastPersist = 0;
 
       const phaseTitle = { focus: 'FOCUS', short: 'SHORT BREAK', long: 'LONG BREAK' };
-      const phaseCaption = { focus: 'TIME TO CONCENTRATE', short: 'TAKE A BREATHER', long: 'REST AND RESET' };
-      const durationFor = key => config[key] * 60_000;
+      const phaseCaption = {
+        focus: 'TIME TO CONCENTRATE',
+        short: 'TAKE A BREATHER',
+        long: 'REST AND RESET'
+      };
+      const durationFor = key => config[key] * 60000;
+      const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
       function currentSessionNumber() {
         if (phase === 'focus') return (completedFocus % config.every) + 1;
@@ -321,17 +330,23 @@
         return [minutes, seconds].map(n => String(n).padStart(2, '0')).join(':');
       }
 
+      function currentRemaining() {
+        return running ? Math.max(0, deadlineMs - Date.now()) : remainingMs;
+      }
+
       function render() {
-        const nowRemaining = running ? Math.max(0, deadline - performance.now()) : remainingMs;
+        const left = currentRemaining();
         ui.phaseName.textContent = phaseTitle[phase];
-        ui.session.textContent = `SESSION ${currentSessionNumber()} / ${config.every}`;
-        ui.countdown.textContent = formatCountdown(nowRemaining);
+        ui.session.textContent = 'SESSION ' + currentSessionNumber() + ' / ' + config.every;
+        ui.countdown.textContent = formatCountdown(left);
         ui.caption.textContent = phaseCaption[phase];
         ui.card.classList.toggle('break-mode', phase !== 'focus');
-        const pct = phaseDurationMs > 0 ? Math.max(0, Math.min(100, (nowRemaining / phaseDurationMs) * 100)) : 0;
-        ui.progress.style.width = `${pct}%`;
-        ui.runState.textContent = running ? 'RUNNING' : (finishedWaiting ? 'COMPLETE' : (remainingMs < phaseDurationMs ? 'PAUSED' : 'READY'));
-        ui.start.textContent = running ? 'Pause' : (finishedWaiting ? 'Next phase' : (remainingMs < phaseDurationMs ? 'Resume' : 'Start'));
+        const pct = phaseDurationMs > 0 ? clamp((left / phaseDurationMs) * 100, 0, 100) : 0;
+        ui.progress.style.width = pct + '%';
+        ui.runState.textContent = running ? 'RUNNING' :
+          (finishedWaiting ? 'COMPLETE' : (left < phaseDurationMs ? 'PAUSED' : 'READY'));
+        ui.start.textContent = running ? 'Pause' :
+          (finishedWaiting ? 'Next phase' : (left < phaseDurationMs ? 'Resume' : 'Start'));
       }
 
       function setDockMessage(message, isError = false) {
@@ -339,22 +354,44 @@
         ui.dockStatus.classList.toggle('error', isError);
       }
 
+      function persistState() {
+        try {
+          const data = {
+            version: 2,
+            config: config,
+            autoAdvance: ui.autoAdvance.checked,
+            phase: phase,
+            completedFocus: completedFocus,
+            remainingMs: currentRemaining(),
+            deadlineMs: running ? deadlineMs : 0,
+            running: running,
+            finishedWaiting: finishedWaiting
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        } catch (error) {
+          // Timer remains usable; only recovery after a browser-source reload is unavailable.
+          setDockMessage('Timer is running, but browser storage is unavailable. A source reload will reset it.', true);
+        }
+      }
+
       function readSettings() {
-        const values = [
-          { key: 'focus', input: ui.focusInput, min: 1, max: 180 },
-          { key: 'short', input: ui.shortInput, min: 1, max: 60 },
-          { key: 'long', input: ui.longInput, min: 1, max: 90 },
-          { key: 'every', input: ui.everyInput, min: 2, max: 8 }
+        const fields = [
+          { key: 'focus', input: ui.focusInput },
+          { key: 'short', input: ui.shortInput },
+          { key: 'long', input: ui.longInput },
+          { key: 'every', input: ui.everyInput }
         ];
         const next = {};
-        for (const item of values) {
-          const n = Number(item.input.value);
-          if (!Number.isInteger(n) || n < item.min || n > item.max) {
-            item.input.focus();
-            setDockMessage(`Enter a whole number from ${item.min} to ${item.max} for ${item.key}.`, true);
+        for (const field of fields) {
+          const min = limits[field.key][0];
+          const max = limits[field.key][1];
+          const value = Number(field.input.value);
+          if (!Number.isInteger(value) || value < min || value > max) {
+            field.input.focus();
+            setDockMessage('Enter a whole number from ' + min + ' to ' + max + ' for ' + field.key + '.', true);
             return null;
           }
-          next[item.key] = n;
+          next[field.key] = value;
         }
         return next;
       }
@@ -362,56 +399,81 @@
       function applySettings() {
         const next = readSettings();
         if (!next) return;
+
+        const wasRunning = running;
+        const oldDuration = phaseDurationMs;
+        const oldLeft = currentRemaining();
+        const elapsedFraction = oldDuration > 0
+          ? clamp((oldDuration - oldLeft) / oldDuration, 0, 1)
+          : 0;
+
         Object.assign(config, next);
         phaseDurationMs = durationFor(phase);
-        remainingMs = phaseDurationMs;
-        running = false;
+        remainingMs = Math.round(phaseDurationMs * (1 - elapsedFraction));
+        deadlineMs = wasRunning ? Date.now() + remainingMs : 0;
         finishedWaiting = false;
-        deadline = 0;
-        render();
-        setDockMessage('Settings applied. The current phase has restarted and is ready to begin.');
+
+        if (wasRunning && remainingMs <= 0) {
+          running = false;
+          finishCurrentPhase();
+        } else {
+          render();
+          persistState();
+          setDockMessage('Settings applied. Your current phase keeps the same percentage of progress.');
+        }
       }
 
       function beginCurrentPhase() {
         if (remainingMs <= 0) remainingMs = phaseDurationMs;
-        deadline = performance.now() + remainingMs;
+        deadlineMs = Date.now() + remainingMs;
         running = true;
         finishedWaiting = false;
         render();
+        persistState();
       }
 
       function pauseCurrentPhase() {
-        remainingMs = Math.max(0, deadline - performance.now());
+        remainingMs = currentRemaining();
+        deadlineMs = 0;
         running = false;
         render();
+        persistState();
       }
 
       function nextPhase(shouldStart) {
         if (phase === 'focus') {
           completedFocus += 1;
-          phase = (completedFocus % config.every === 0) ? 'long' : 'short';
+          phase = completedFocus % config.every === 0 ? 'long' : 'short';
         } else {
           phase = 'focus';
         }
         phaseDurationMs = durationFor(phase);
         remainingMs = phaseDurationMs;
-        finishedWaiting = false;
+        deadlineMs = 0;
         running = false;
+        finishedWaiting = false;
+
         if (shouldStart) beginCurrentPhase();
-        else render();
-        setDockMessage(`${phaseTitle[phase]} ready for ${config[phase]} minute${config[phase] === 1 ? '' : 's'}.`);
+        else {
+          render();
+          persistState();
+        }
+        setDockMessage(phaseTitle[phase] + ' ready for ' + config[phase] + ' minute' +
+          (config[phase] === 1 ? '' : 's') + '.');
       }
 
       function finishCurrentPhase() {
         remainingMs = 0;
+        deadlineMs = 0;
         running = false;
         if (ui.autoAdvance.checked) {
           nextPhase(true);
-          setDockMessage(`${phaseTitle[phase]} started automatically.`);
+          setDockMessage(phaseTitle[phase] + ' started automatically.');
         } else {
           finishedWaiting = true;
           render();
-          setDockMessage('Phase complete. Press Next phase or Start to continue.');
+          persistState();
+          setDockMessage('Phase complete. Press Next phase or Skip phase to continue.');
         }
       }
 
@@ -423,7 +485,7 @@
           nextPhase(true);
         } else {
           beginCurrentPhase();
-          setDockMessage(`${phaseTitle[phase]} timer running.`);
+          setDockMessage(phaseTitle[phase] + ' timer running.');
         }
       }
 
@@ -434,30 +496,94 @@
         completedFocus = 0;
         phaseDurationMs = durationFor('focus');
         remainingMs = phaseDurationMs;
-        deadline = 0;
+        deadlineMs = 0;
         render();
+        persistState();
         setDockMessage('Cycle reset to the beginning of a focus session.');
       }
 
       function skipPhase() {
-        if (phase === 'focus') {
-          // Skipping focus advances the cycle as a completed focus block.
-          nextPhase(false);
-        } else {
-          nextPhase(false);
+        // A skipped focus block counts as completed for long-break scheduling.
+        nextPhase(false);
+        setDockMessage(phaseTitle[phase] + ' loaded. Press Start when ready.');
+      }
+
+      function fillSettingsInputs() {
+        ui.focusInput.value = String(config.focus);
+        ui.shortInput.value = String(config.short);
+        ui.longInput.value = String(config.long);
+        ui.everyInput.value = String(config.every);
+      }
+
+      function restoreState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return false;
+          const saved = JSON.parse(raw);
+          if (!saved || saved.version !== 2 || !saved.config) return false;
+
+          for (const key of Object.keys(limits)) {
+            const min = limits[key][0];
+            const max = limits[key][1];
+            const value = Number(saved.config[key]);
+            if (!Number.isInteger(value) || value < min || value > max) return false;
+            config[key] = value;
+          }
+          if (!['focus', 'short', 'long'].includes(saved.phase)) return false;
+
+          phase = saved.phase;
+          completedFocus = Number.isInteger(saved.completedFocus) && saved.completedFocus >= 0
+            ? saved.completedFocus : 0;
+          phaseDurationMs = durationFor(phase);
+          remainingMs = clamp(Number(saved.remainingMs) || 0, 0, phaseDurationMs);
+          finishedWaiting = saved.finishedWaiting === true;
+          running = saved.running === true;
+          deadlineMs = running && Number.isFinite(saved.deadlineMs) ? saved.deadlineMs : 0;
+          ui.autoAdvance.checked = saved.autoAdvance !== false;
+          fillSettingsInputs();
+
+          if (running) {
+            remainingMs = Math.max(0, deadlineMs - Date.now());
+            if (remainingMs <= 0) {
+              running = false;
+              deadlineMs = 0;
+              finishCurrentPhase();
+            }
+          }
+
+          render();
+          if (running) {
+            setDockMessage('Pomodoro restored. The countdown continued while the Browser Source was reloading.');
+          } else if (finishedWaiting) {
+            setDockMessage('The previous phase finished. Press Next phase to continue.');
+          } else {
+            setDockMessage('Pomodoro settings and timer state restored.');
+          }
+          persistState();
+          return true;
+        } catch (error) {
+          setDockMessage('Saved Pomodoro state could not be restored. Starting a fresh cycle.', true);
+          return false;
         }
-        setDockMessage(`${phaseTitle[phase]} loaded. Press Start when ready.`);
       }
 
       ui.apply.addEventListener('click', applySettings);
       ui.start.addEventListener('click', toggleStartPause);
       ui.reset.addEventListener('click', resetCycle);
       ui.skip.addEventListener('click', skipPhase);
+      ui.autoAdvance.addEventListener('change', () => {
+        persistState();
+        setDockMessage(ui.autoAdvance.checked
+          ? 'Automatic phase changes enabled.'
+          : 'Automatic phase changes disabled. You will start each next phase manually.');
+      });
 
       document.addEventListener('keydown', event => {
         const target = event.target;
-        const typing = target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
-        if (typing) return;
+        const typing = target instanceof HTMLElement &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        if (typing || event.altKey || event.ctrlKey || event.metaKey) return;
+
         if (event.code === 'Space') {
           event.preventDefault();
           toggleStartPause();
@@ -470,18 +596,34 @@
 
       function tick() {
         if (running) {
-          remainingMs = Math.max(0, deadline - performance.now());
+          remainingMs = currentRemaining();
           if (remainingMs <= 0) finishCurrentPhase();
+          const now = Date.now();
+          if (now - lastPersist >= 1000) {
+            persistState();
+            lastPersist = now;
+          }
         }
-        const now = performance.now();
+
+        const now = Date.now();
         if (now - lastRender >= 150) {
           render();
           lastRender = now;
         }
       }
 
+      restoreState();
       render();
       setInterval(tick, 100);
+
+      document.addEventListener('visibilitychange', () => {
+        if (running) {
+          remainingMs = currentRemaining();
+          if (remainingMs <= 0) finishCurrentPhase();
+          render();
+          persistState();
+        }
+      });
     })();
   </script>
 </body>
