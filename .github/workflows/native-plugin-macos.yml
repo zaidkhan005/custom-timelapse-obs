@@ -1,0 +1,42 @@
+name: Build native OBS plugin (macOS)
+on:
+  push:
+    branches: [main]
+    paths:
+      - "native/**"
+      - ".github/workflows/native-plugin-macos.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-macos:
+    name: Build universal macOS plugin
+    runs-on: macos-15
+    steps:
+      - name: Check out this project
+        uses: actions/checkout@v4
+      - name: Check out the official OBS plugin build environment
+        uses: actions/checkout@v4
+        with:
+          repository: obsproject/obs-plugintemplate
+          ref: master
+          path: .obs-plugin-build
+      - name: Inject this plugin into the official OBS build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp native/CMakeLists.txt .obs-plugin-build/CMakeLists.txt
+          cp native/buildspec.json .obs-plugin-build/buildspec.json
+          cp native/src/plugin-main.cpp .obs-plugin-build/src/plugin-main.cpp
+      - name: Build universal Apple Silicon and Intel plugin
+        shell: zsh --no-rcs --errexit --pipefail {0}
+        run: |
+          cd .obs-plugin-build
+          CI=1 .github/scripts/build-macos --config RelWithDebInfo
+      - name: Upload macOS plugin build
+        uses: actions/upload-artifact@v4
+        with:
+          name: study-timelapse-obs-macos-universal
+          path: .obs-plugin-build/release/RelWithDebInfo/
+          if-no-files-found: error
+          retention-days: 30
