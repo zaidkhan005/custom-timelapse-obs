@@ -32,6 +32,10 @@ The repository also includes OBS Browser Source timers in [timers/](timers/):
 
 Add the timer you prefer as a Browser Source and place it in the same Program scene as your screen and webcam captures.
 
+The Pomodoro timer supports adjustable focus, short-break, and long-break durations; configurable long-break frequency; automatic or manual phase changes; Pause/Resume; Skip; and Reset Cycle. It saves its active phase and real-time deadline so it can recover after a Browser Source reload. Its controls sit below the 1080 × 1920 video canvas and are accessible through **Right-click Browser Source → Interact**.
+
+**Pomodoro setup guide:** [timers/README.md](timers/README.md).
+
 ## Legacy Lua controller
 
 The original plugin-free Lua controller remains at [obs_one_click_study_timelapse.lua](obs_one_click_study_timelapse.lua). The native dock plugin is now the recommended way to use the workflow.
