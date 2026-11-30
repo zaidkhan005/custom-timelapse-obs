@@ -1,0 +1,10 @@
+# Generated study sessions and exports
+StudyTimelapseSessions/
+Study_*/
+*.mp4
+*.mkv
+*.mov
+*.log
+.ffmpeg-exit-status
+.DS_Store
+__pycache__/
