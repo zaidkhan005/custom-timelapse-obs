@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Adjustable Pomodoro Timer — OBS 9:16</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --focus: #f0b84b;
+      --break: #71d6ae;
+      --ink: #ffffff;
+      --muted: rgba(255,255,255,.76);
+      --panel: rgba(12, 16, 23, .88);
+      --panel-border: rgba(255,255,255,.22);
+      --button: rgba(255,255,255,.11);
+      --button-border: rgba(255,255,255,.24);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      width: 1080px;
+      height: 2360px;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    /* VIDEO OVERLAY: this area is inside the 1080 × 1920 OBS canvas. */
+    #timer-card {
+      position: absolute;
+      top: 48px;
+      right: 42px;
+      width: 430px;
+      padding: 22px 24px 20px;
+      border: 1px solid var(--panel-border);
+      border-radius: 22px;
+      background: var(--panel);
+      box-shadow: 0 8px 30px rgba(0,0,0,.30);
+      -webkit-font-smoothing: antialiased;
+      backdrop-filter: blur(8px);
+    }
+    .topline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 13px;
+    }
+    #phase-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--focus);
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: .14em;
+      line-height: 1;
+    }
+    #phase-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 12px currentColor;
+    }
+    #session-count {
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      white-space: nowrap;
+    }
+    #countdown {
+      color: var(--ink);
+      font-size: 76px;
+      font-weight: 780;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: .015em;
+      line-height: 1;
+      white-space: nowrap;
+      text-shadow: 0 2px 12px rgba(0,0,0,.42);
+    }
+    #progress-track {
+      width: 100%;
+      height: 7px;
+      margin-top: 19px;
+      overflow: hidden;
+      border-radius: 99px;
+      background: rgba(255,255,255,.20);
+    }
+    #progress-fill {
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--focus);
+      transition: width .2s linear, background .2s ease;
+    }
+    .bottomline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 13px;
+      min-height: 18px;
+    }
+    #phase-caption, #run-state {
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: .09em;
+      text-transform: uppercase;
+    }
+    #run-state { color: #ffd479; text-align: right; }
+    #timer-card.break-mode #phase-badge { color: var(--break); }
+    #timer-card.break-mode #progress-fill { background: var(--break); }
+
+    /* OBS CONTROL DOCK: below the 1920px canvas, accessible via source > Interact. */
+    #control-dock {
+      position: absolute;
+      top: 1942px;
+      left: 30px;
+      width: 1020px;
+      height: 388px;
+      padding: 22px 24px;
+      border: 1px solid rgba(255,255,255,.22);
+      border-radius: 20px;
+      background: rgba(12,16,23,.97);
+      color: white;
+      box-shadow: 0 8px 28px rgba(0,0,0,.3);
+    }
+    .dock-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    #dock-title {
+      color: rgba(255,255,255,.96);
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: .13em;
+    }
+    #dock-hint {
+      color: rgba(255,255,255,.58);
+      font-size: 13px;
+      font-weight: 650;
+      letter-spacing: .04em;
+    }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+    }
+    .setting {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      min-width: 0;
+    }
+    .setting label {
+      color: rgba(255,255,255,.78);
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .setting input {
+      width: 100%;
+      height: 48px;
+      padding: 0 13px;
+      border: 1px solid rgba(255,255,255,.24);
+      border-radius: 10px;
+      background: rgba(255,255,255,.09);
+      color: white;
+      font: 700 20px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      outline: none;
+    }
+    .setting input:focus { border-color: #90c7ff; box-shadow: 0 0 0 2px rgba(144,199,255,.2); }
+    .setting small { color: rgba(255,255,255,.48); font-size: 11px; }
+    .dock-options {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      margin-top: 17px;
+      padding-top: 13px;
+      border-top: 1px solid rgba(255,255,255,.13);
+    }
+    .check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: rgba(255,255,255,.83);
+      font-size: 14px;
+      font-weight: 650;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .check-label input { width: 18px; height: 18px; accent-color: #71d6ae; }
+    .button-row { display: flex; align-items: center; gap: 10px; }
+    button {
+      appearance: none;
+      min-height: 43px;
+      padding: 0 17px;
+      border: 1px solid var(--button-border);
+      border-radius: 10px;
+      background: var(--button);
+      color: white;
+      font: 750 14px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      cursor: pointer;
+      user-select: none;
+    }
+    button:hover { background: rgba(255,255,255,.20); }
+    button:active { transform: translateY(1px); }
+    button:focus-visible { outline: 3px solid #90c7ff; outline-offset: 2px; }
+    #start-button { border-color: rgba(113,214,174,.6); background: rgba(45,143,103,.34); }
+    #apply-button { border-color: rgba(144,199,255,.5); }
+    #dock-status {
+      margin-top: 13px;
+      min-height: 18px;
+      color: rgba(255,255,255,.57);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .error { color: #ff9b9b !important; }
+  </style>
+</head>
+<body>
+  <!-- Only this card appears in the 1080 × 1920 exported video. -->
+  <section id="timer-card" aria-label="Pomodoro timer overlay">
+    <div class="topline">
+      <div id="phase-badge"><span id="phase-dot"></span><span id="phase-name">FOCUS</span></div>
+      <div id="session-count">SESSION 1 / 4</div>
+    </div>
+    <div id="countdown" role="timer" aria-live="off">25:00</div>
+    <div id="progress-track"><div id="progress-fill"></div></div>
+    <div class="bottomline">
+      <div id="phase-caption">TIME TO CONCENTRATE</div>
+      <div id="run-state">READY</div>
+    </div>
+  </section>
+
+  <!-- All controls live outside the 9:16 video canvas. Open Browser Source > Interact. -->
+  <section id="control-dock" aria-label="Pomodoro settings and controls">
+    <div class="dock-heading">
+      <div id="dock-title">POMODORO CONTROLS</div>
+      <div id="dock-hint">OBS INTERACT · CONTROLS OUTSIDE VIDEO</div>
+    </div>
+    <div class="settings-grid">
+      <div class="setting">
+        <label for="focus-minutes">Focus (minutes)</label>
+        <input id="focus-minutes" type="number" min="1" max="180" step="1" value="25" inputmode="numeric">
+        <small>1–180 minutes</small>
+      </div>
+      <div class="setting">
+        <label for="short-minutes">Short break</label>
+        <input id="short-minutes" type="number" min="1" max="60" step="1" value="5" inputmode="numeric">
+        <small>1–60 minutes</small>
+      </div>
+      <div class="setting">
+        <label for="long-minutes">Long break</label>
+        <input id="long-minutes" type="number" min="1" max="90" step="1" value="15" inputmode="numeric">
+        <small>1–90 minutes</small>
+      </div>
+      <div class="setting">
+        <label for="long-every">Long break after</label>
+        <input id="long-every" type="number" min="2" max="8" step="1" value="4" inputmode="numeric">
+        <small>2–8 focus sessions</small>
+      </div>
+    </div>
+    <div class="dock-options">
+      <label class="check-label"><input id="auto-advance" type="checkbox" checked> Automatically start the next phase</label>
+      <div class="button-row">
+        <button id="apply-button" type="button">Apply settings</button>
+        <button id="start-button" type="button">Start</button>
+        <button id="reset-button" type="button">Reset cycle</button>
+        <button id="skip-button" type="button">Skip phase</button>
+      </div>
+    </div>
+    <div id="dock-status">Set your durations, select Apply settings, then Start. Keyboard shortcuts: Space = start/pause · R = reset cycle · N = skip phase.</div>
+  </section>
+
+  <script>
+    (() => {
+      const $ = id => document.getElementById(id);
+      const ui = {
+        card: $('timer-card'), phaseName: $('phase-name'), session: $('session-count'),
+        countdown: $('countdown'), progress: $('progress-fill'), caption: $('phase-caption'),
+        runState: $('run-state'), focusInput: $('focus-minutes'), shortInput: $('short-minutes'),
+        longInput: $('long-minutes'), everyInput: $('long-every'), autoAdvance: $('auto-advance'),
+        apply: $('apply-button'), start: $('start-button'), reset: $('reset-button'),
+        skip: $('skip-button'), dockStatus: $('dock-status')
+      };
+
+      const config = { focus: 25, short: 5, long: 15, every: 4 };
+      let phase = 'focus';
+      let completedFocus = 0;
+      let phaseDurationMs = config.focus * 60_000;
+      let remainingMs = phaseDurationMs;
+      let deadline = 0;
+      let running = false;
+      let finishedWaiting = false;
+      let lastRender = 0;
+
+      const phaseTitle = { focus: 'FOCUS', short: 'SHORT BREAK', long: 'LONG BREAK' };
+      const phaseCaption = { focus: 'TIME TO CONCENTRATE', short: 'TAKE A BREATHER', long: 'REST AND RESET' };
+      const durationFor = key => config[key] * 60_000;
+
+      function currentSessionNumber() {
+        if (phase === 'focus') return (completedFocus % config.every) + 1;
+        return completedFocus === 0 ? 1 : ((completedFocus - 1) % config.every) + 1;
+      }
+
+      function formatCountdown(ms) {
+        const total = Math.max(0, Math.ceil(ms / 1000));
+        const hours = Math.floor(total / 3600);
+        const minutes = Math.floor((total % 3600) / 60);
+        const seconds = total % 60;
+        if (hours > 0) return [hours, minutes, seconds].map(n => String(n).padStart(2, '0')).join(':');
+        return [minutes, seconds].map(n => String(n).padStart(2, '0')).join(':');
+      }
+
+      function render() {
+        const nowRemaining = running ? Math.max(0, deadline - performance.now()) : remainingMs;
+        ui.phaseName.textContent = phaseTitle[phase];
+        ui.session.textContent = `SESSION ${currentSessionNumber()} / ${config.every}`;
+        ui.countdown.textContent = formatCountdown(nowRemaining);
+        ui.caption.textContent = phaseCaption[phase];
+        ui.card.classList.toggle('break-mode', phase !== 'focus');
+        const pct = phaseDurationMs > 0 ? Math.max(0, Math.min(100, (nowRemaining / phaseDurationMs) * 100)) : 0;
+        ui.progress.style.width = `${pct}%`;
+        ui.runState.textContent = running ? 'RUNNING' : (finishedWaiting ? 'COMPLETE' : (remainingMs < phaseDurationMs ? 'PAUSED' : 'READY'));
+        ui.start.textContent = running ? 'Pause' : (finishedWaiting ? 'Next phase' : (remainingMs < phaseDurationMs ? 'Resume' : 'Start'));
+      }
+
+      function setDockMessage(message, isError = false) {
+        ui.dockStatus.textContent = message;
+        ui.dockStatus.classList.toggle('error', isError);
+      }
+
+      function readSettings() {
+        const values = [
+          { key: 'focus', input: ui.focusInput, min: 1, max: 180 },
+          { key: 'short', input: ui.shortInput, min: 1, max: 60 },
+          { key: 'long', input: ui.longInput, min: 1, max: 90 },
+          { key: 'every', input: ui.everyInput, min: 2, max: 8 }
+        ];
+        const next = {};
+        for (const item of values) {
+          const n = Number(item.input.value);
+          if (!Number.isInteger(n) || n < item.min || n > item.max) {
+            item.input.focus();
+            setDockMessage(`Enter a whole number from ${item.min} to ${item.max} for ${item.key}.`, true);
+            return null;
+          }
+          next[item.key] = n;
+        }
+        return next;
+      }
+
+      function applySettings() {
+        const next = readSettings();
+        if (!next) return;
+        Object.assign(config, next);
+        phaseDurationMs = durationFor(phase);
+        remainingMs = phaseDurationMs;
+        running = false;
+        finishedWaiting = false;
+        deadline = 0;
+        render();
+        setDockMessage('Settings applied. The current phase has restarted and is ready to begin.');
+      }
+
+      function beginCurrentPhase() {
+        if (remainingMs <= 0) remainingMs = phaseDurationMs;
+        deadline = performance.now() + remainingMs;
+        running = true;
+        finishedWaiting = false;
+        render();
+      }
+
+      function pauseCurrentPhase() {
+        remainingMs = Math.max(0, deadline - performance.now());
+        running = false;
+        render();
+      }
+
+      function nextPhase(shouldStart) {
+        if (phase === 'focus') {
+          completedFocus += 1;
+          phase = (completedFocus % config.every === 0) ? 'long' : 'short';
+        } else {
+          phase = 'focus';
+        }
+        phaseDurationMs = durationFor(phase);
+        remainingMs = phaseDurationMs;
+        finishedWaiting = false;
+        running = false;
+        if (shouldStart) beginCurrentPhase();
+        else render();
+        setDockMessage(`${phaseTitle[phase]} ready for ${config[phase]} minute${config[phase] === 1 ? '' : 's'}.`);
+      }
+
+      function finishCurrentPhase() {
+        remainingMs = 0;
+        running = false;
+        if (ui.autoAdvance.checked) {
+          nextPhase(true);
+          setDockMessage(`${phaseTitle[phase]} started automatically.`);
+        } else {
+          finishedWaiting = true;
+          render();
+          setDockMessage('Phase complete. Press Next phase or Start to continue.');
+        }
+      }
+
+      function toggleStartPause() {
+        if (running) {
+          pauseCurrentPhase();
+          setDockMessage('Timer paused. Press Resume when you are ready.');
+        } else if (finishedWaiting || remainingMs <= 0) {
+          nextPhase(true);
+        } else {
+          beginCurrentPhase();
+          setDockMessage(`${phaseTitle[phase]} timer running.`);
+        }
+      }
+
+      function resetCycle() {
+        running = false;
+        finishedWaiting = false;
+        phase = 'focus';
+        completedFocus = 0;
+        phaseDurationMs = durationFor('focus');
+        remainingMs = phaseDurationMs;
+        deadline = 0;
+        render();
+        setDockMessage('Cycle reset to the beginning of a focus session.');
+      }
+
+      function skipPhase() {
+        if (phase === 'focus') {
+          // Skipping focus advances the cycle as a completed focus block.
+          nextPhase(false);
+        } else {
+          nextPhase(false);
+        }
+        setDockMessage(`${phaseTitle[phase]} loaded. Press Start when ready.`);
+      }
+
+      ui.apply.addEventListener('click', applySettings);
+      ui.start.addEventListener('click', toggleStartPause);
+      ui.reset.addEventListener('click', resetCycle);
+      ui.skip.addEventListener('click', skipPhase);
+
+      document.addEventListener('keydown', event => {
+        const target = event.target;
+        const typing = target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        if (typing) return;
+        if (event.code === 'Space') {
+          event.preventDefault();
+          toggleStartPause();
+        } else if (event.key && event.key.toLowerCase() === 'r') {
+          resetCycle();
+        } else if (event.key && event.key.toLowerCase() === 'n') {
+          skipPhase();
+        }
+      });
+
+      function tick() {
+        if (running) {
+          remainingMs = Math.max(0, deadline - performance.now());
+          if (remainingMs <= 0) finishCurrentPhase();
+        }
+        const now = performance.now();
+        if (now - lastRender >= 150) {
+          render();
+          lastRender = now;
+        }
+      }
+
+      render();
+      setInterval(tick, 100);
+    })();
+  </script>
+</body>
+</html>
